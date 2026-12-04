@@ -22,7 +22,7 @@ except ImportError:
     try:
         from src.model_inference.upscale_video import upscale_y4m_frames
     except ImportError:
-        from upscale_video import upscale_y4m_frames
+        from upscale_video_dummy import upscale_y4m_frames
 
 
 class DeliveryCompiler:
@@ -65,13 +65,18 @@ class DeliveryCompiler:
         self.optimal_mp4 = os.path.join(output_dir, f"{clip_root_name}_optimal.mp4")
 
     def _get_onnx_session(self) -> onnxruntime.InferenceSession:
-        """Lazy load or initialize the ONNX Runtime inference session."""
+        """Lazy load or initialize the ONNX Runtime inference session (GPU if available)."""
         if self.session is None:
             if not os.path.exists(self.onnx_model_path):
                 raise FileNotFoundError(
                     f"ONNX model file not found at path: '{self.onnx_model_path}'"
                 )
-            providers = ["CPUExecutionProvider"]
+            available = onnxruntime.get_available_providers()
+            providers = (
+                ["CUDAExecutionProvider", "CPUExecutionProvider"]
+                if "CUDAExecutionProvider" in available
+                else ["CPUExecutionProvider"]
+            )
             self.session = onnxruntime.InferenceSession(self.onnx_model_path, providers=providers)
         return self.session
 
@@ -120,7 +125,7 @@ class DeliveryCompiler:
     def _pass_1_generate_baselines(
         self, profile: Dict[str, Any], force_generate_anchor: bool = False
     ) -> None:
-        """Generate the 540p server anchor, full Bicubic baseline, and full AI reference.
+        """Generate the 540p server anchor if needed, full Bicubic baseline, and full AI reference.
 
         Parameters:
             profile (dict): Parsed profile dictionary containing resolution, FPS, and GOP data.
@@ -134,11 +139,14 @@ class DeliveryCompiler:
         srv_h: int = int(profile["server_resolution"]["height"])
         cli_w: int = int(profile["client_resolution"]["width"])
         cli_h: int = int(profile["client_resolution"]["height"])
+        anchor_bitrate: str = str(profile.get("anchor_bitrate", "1100k"))
 
-        # Step 1: Ensure 540p HEVC Anchor exists or encode if required
+        # Step 1: Ensure 540p HEVC Anchor exists or encode via RTX 4090 NVENC (Fixed CBR)
         if force_generate_anchor or not os.path.exists(self.rung_540p_mp4):
-            print(f"[PASS 1] Encoding 540p HEVC Anchor ({srv_w}x{srv_h}) -> {self.rung_540p_mp4}")
-            gop_param = f"keyint={gop_frames}:min-keyint={gop_frames}:no-scenecut=1"
+            print(
+                f"[PASS 1] Encoding 540p HEVC Anchor ({srv_w}x{srv_h} @ {anchor_bitrate} CBR) "
+                f"-> {self.rung_540p_mp4}"
+            )
             cmd_anchor = [
                 "ffmpeg",
                 "-y",
@@ -147,11 +155,25 @@ class DeliveryCompiler:
                 "-vf",
                 f"scale={srv_w}:{srv_h}:flags=lanczos",
                 "-c:v",
-                "libx265",
-                "-x265-params",
-                gop_param,
-                "-crf",
-                "22",
+                "hevc_nvenc",
+                "-gpu",
+                "0",
+                "-preset",
+                "p5",
+                "-rc",
+                "cbr",
+                "-b:v",
+                anchor_bitrate,
+                "-minrate",
+                anchor_bitrate,
+                "-maxrate",
+                anchor_bitrate,
+                "-bufsize",
+                anchor_bitrate,
+                "-g",
+                str(gop_frames),
+                "-bf",
+                "0",
                 self.rung_540p_mp4,
             ]
             subprocess.run(cmd_anchor, check=True)
@@ -214,7 +236,8 @@ class DeliveryCompiler:
         assert write_process.stdin is not None, "Failed to open ffmpeg stdin pipe for writing"
 
         y_size = srv_w * srv_h
-        uv_w, uv_h = srv_w // 2, srv_h // 2
+        uv_w = srv_w // 2
+        uv_h = srv_h // 2
         uv_size = uv_w * uv_h
         frame_bytes_540p = y_size + (2 * uv_size)
 
@@ -298,14 +321,22 @@ class DeliveryCompiler:
         frame_bytes_1080p = int(cli_w * cli_h * 1.5)
         frame_stride = frame_bytes_1080p + 6
 
-        print(f"[PASS 2] Assembling Chimera Y4M stream -> {self.optimal_y4m}")
+        print(f"[PASS 2] Assembling Optimal Upscale Y4M stream -> {self.optimal_y4m}")
         with (
             open(self.bicubic_1080p_y4m, "rb") as f_bicubic,
             open(self.ai_1080p_y4m, "rb") as f_ai,
             open(self.optimal_y4m, "wb") as f_out,
         ):
             header_bicubic = f_bicubic.readline()
-            _ = f_ai.readline()
+            header_ai = f_ai.readline()
+
+            # Measure actual per-frame header length (e.g., b"FRAME\n" = 6 vs b"FRAME\r\n" = 7)
+            marker_bicubic = f_bicubic.readline()
+            marker_ai = f_ai.readline()
+
+            stride_bicubic = frame_bytes_1080p + len(marker_bicubic)
+            stride_ai = frame_bytes_1080p + len(marker_ai)
+
             f_out.write(header_bicubic)
 
             segments = manifest.get("segments", [])
@@ -315,8 +346,14 @@ class DeliveryCompiler:
                 num_frames = (end_f - start_f) + 1
                 winner: str = str(seg["winner"])
 
-                source_file = f_ai if winner in ("sr2x", "ai", "ai_model", "fsrcnnx") else f_bicubic
-                start_offset = len(header_bicubic) + (start_f * frame_stride)
+                if winner in ("sr2x", "ai", "ai_model", "fsrcnnx"):
+                    source_file = f_ai
+                    start_offset = len(header_ai) + (start_f * stride_ai)
+                    read_len = stride_ai * num_frames
+                else:
+                    source_file = f_bicubic
+                    start_offset = len(header_bicubic) + (start_f * stride_bicubic)
+                    read_len = stride_bicubic * num_frames
 
                 print(
                     f"  - Segment {seg.get('segment_index', '?')}: frames {start_f}..{end_f} "
@@ -324,10 +361,14 @@ class DeliveryCompiler:
                 )
 
                 source_file.seek(start_offset)
-                segment_data = source_file.read(frame_stride * num_frames)
+                segment_data = source_file.read(read_len)
                 f_out.write(segment_data)
 
-        print(f"[PASS 2] Compressing optimal Y4M stream into final HEVC MP4 -> {self.optimal_mp4}")
+        optimal_bitrate: str = str(profile.get("optimal_bitrate", "3000k"))
+        print(
+            f"[PASS 2] Compressing Optimal Upscale Y4M stream into final HEVC MP4 "
+            f"({optimal_bitrate} CBR) -> {self.optimal_mp4}"
+        )
         cmd_compress = [
             "ffmpeg",
             "-y",
@@ -340,11 +381,21 @@ class DeliveryCompiler:
             "-map",
             "1:a:0?",
             "-c:v",
-            "libx265",
+            "hevc_nvenc",
+            "-gpu",
+            "0",
             "-preset",
-            "medium",
-            "-crf",
-            "20",
+            "p5",
+            "-rc",
+            "cbr",
+            "-b:v",
+            optimal_bitrate,
+            "-minrate",
+            optimal_bitrate,
+            "-maxrate",
+            optimal_bitrate,
+            "-bufsize",
+            optimal_bitrate,
             "-c:a",
             "copy",
             self.optimal_mp4,
