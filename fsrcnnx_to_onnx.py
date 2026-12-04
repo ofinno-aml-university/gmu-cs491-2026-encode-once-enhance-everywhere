@@ -26,6 +26,8 @@ from pathlib import Path
 import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
+from typing import Any  # Add this import at the top
+
 
 RELEASE_URL = "https://github.com/igv/FSRCNN-TensorFlow/releases/download/1.1/FSRCNNX_x2_{}.glsl"
 
@@ -41,11 +43,11 @@ def floats(text):
     return [float(x) for x in re.findall(NUM, text)]
 
 
-def parse_shader(text):
+def parse_shader(text: str) -> list[dict[str, Any]]:
     """Split the shader into passes and collect weights, bias, residual and PReLU."""
-    passes = []
+    passes: list[dict[str, Any]] = []
     for block in text.split("//!HOOK")[1:]:
-        hdr = dict(desc=None, binds=[], save=None)
+        hdr: dict[str, Any] = {"desc": None, "binds": [], "save": None}
         for line in block.splitlines():
             if line.startswith("//!DESC"):
                 hdr["desc"] = line[7:].strip()
@@ -53,13 +55,15 @@ def parse_shader(text):
                 hdr["binds"].append(line[7:].strip())
             elif line.startswith("//!SAVE"):
                 hdr["save"] = line[7:].strip()
-        p = dict(hdr, terms=[], bias=None, resid=None, prelu=None)
+        p: dict[str, Any] = {**hdr, "terms": [], "bias": None, "resid": None, "prelu": None}
         if hdr["desc"] == "aggregation":
             if "res[index.x * 2 + index.y]" not in block:
                 raise ValueError("Unexpected aggregation pass; the shader format may have changed.")
             passes.append(p)
             continue
-        p["bias"] = floats(RE_BIAS.search(block).group(1))
+        bias_match = RE_BIAS.search(block)
+        assert bias_match is not None, "Missing bias declaration in shader pass"
+        p["bias"] = floats(bias_match.group(1))
         for m in RE_MAT.finditer(block):
             dx, dy = (int(m.group(3)), int(m.group(4))) if m.group(3) else (0, 0)
             p["terms"].append(("mat", floats(m.group(1)), m.group(2), dx, dy))
@@ -71,6 +75,7 @@ def parse_shader(text):
             p["prelu"] = floats(m.group(1))
         passes.append(p)
     return passes
+
 
 
 def build_onnx(passes, opset=13):
@@ -96,7 +101,8 @@ def build_onnx(passes, opset=13):
         offset, cin = {}, 0
         for b in conv_in:
             offset[b], cin = cin, cin + chans[b]
-        r = max(max(abs(t[3]), abs(t[4])) for t in p["terms"])
+        r: int = max([max(abs(int(t[3])), abs(int(t[4]))) for t in p["terms"]], default=0)
+
         k = 2 * r + 1
         w = np.zeros((4, cin, k, k), np.float32)
         for kind, a, tex, dx, dy in p["terms"]:
@@ -153,13 +159,13 @@ def check(model_path, image_dir):
             continue
         y = Image.open(path).convert("L")
         w, h = y.width // 2 * 2, y.height // 2 * 2
-        gt = np.asarray(y.crop((0, 0, w, h)))
-        lr = Image.fromarray(gt).resize((w // 2, h // 2), Image.BICUBIC)
-        bic = np.asarray(lr.resize((w, h), Image.BICUBIC))
+        gt: np.ndarray[Any, Any] = np.asarray(y.crop((0, 0, w, h)))
+        lr = Image.fromarray(gt).resize((w // 2, h // 2), Image.Resampling.BICUBIC)
+        bic: np.ndarray[Any, Any] = np.asarray(lr.resize((w, h), Image.Resampling.BICUBIC))
         inp = (np.asarray(lr, np.float32) / 255.0)[None, None]
-        sr = np.clip(np.round(sess.run(None, {"luma": inp})[0][0, 0] * 255.0), 0, 255)
-        s = np.s_[4:-4, 4:-4]  # ignore a thin border, as usual for SR benchmarks
-        pb, ps = psnr(gt[s], bic[s]), psnr(gt[s], sr[s])
+        raw_out = np.asarray(sess.run(None, {"luma": inp})[0])
+        sr: np.ndarray[Any, Any] = np.asarray(np.clip(np.round(raw_out[0, 0] * 255.0), 0, 255))
+        pb, ps = psnr(gt[4:-4, 4:-4], bic[4:-4, 4:-4]), psnr(gt[4:-4, 4:-4], sr[4:-4, 4:-4])
         gains.append(ps - pb)
         print(f"{path.name:<24}{pb:>10.2f}{ps:>10.2f}{ps - pb:>+8.2f}")
     print(f"mean gain over bicubic: {np.mean(gains):+.2f} dB")
