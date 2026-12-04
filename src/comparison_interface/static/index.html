@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Comparison Interface</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <header class="top-bar">
+      <div>
+        <h1>Comparison Interface</h1>
+        <p id="clip-info" class="muted">Loading session...</p>
+      </div>
+      <div
+        class="sync-box"
+        title="How far the follower videos are from the leader"
+      >
+        <span id="sync-dot" class="dot"></span>
+        <span id="sync-text">Waiting for videos</span>
+      </div>
+    </header>
+
+    <main>
+      <p id="error" class="error" hidden></p>
+
+      <section
+        id="players"
+        class="players"
+        aria-label="Videos side by side"
+      ></section>
+
+      <section class="controls" aria-label="Playback controls">
+        <button id="play" type="button" title="Play or pause (Space)">
+          Play
+        </button>
+        <button
+          id="prev-frame"
+          type="button"
+          title="Back one frame (Left arrow)"
+        >
+          &lsaquo; Frame
+        </button>
+        <button
+          id="next-frame"
+          type="button"
+          title="Forward one frame (Right arrow)"
+        >
+          Frame &rsaquo;
+        </button>
+        <span id="time" class="time">00:00.00 / 00:00.00</span>
+        <span id="frame" class="muted">frame 0</span>
+        <label>
+          Speed
+          <select id="speed">
+            <option value="0.25">0.25x</option>
+            <option value="0.5">0.5x</option>
+            <option value="1" selected>1x</option>
+          </select>
+        </label>
+        <label title="Zoom all videos to the same spot (Z)">
+          Zoom
+          <select id="zoom">
+            <option value="1" selected>1x</option>
+            <option value="2">2x</option>
+            <option value="4">4x</option>
+          </select>
+        </label>
+        <label><input id="loop" type="checkbox" checked /> Loop</label>
+        <label title="Show scores on the videos (O)">
+          <input id="overlay" type="checkbox" checked /> Scores overlay
+        </label>
+      </section>
+
+      <section class="timeline" aria-label="Segments">
+        <input
+          id="seek"
+          type="range"
+          min="0"
+          max="1000"
+          value="0"
+          step="1"
+          aria-label="Seek"
+        />
+        <div id="strip" class="strip" title="Click a segment to jump to it">
+          <div id="playhead" class="playhead"></div>
+        </div>
+        <div id="legend" class="legend"></div>
+      </section>
+
+      <section class="summary">
+        <h2>Scores for the whole clip</h2>
+        <table>
+          <thead id="summary-head"></thead>
+          <tbody id="summary-body"></tbody>
+        </table>
+        <p class="muted small">
+          Viewing copies are H.264 so every browser can play them. Bitrates and
+          scores come from the real x265 files.
+        </p>
+      </section>
+    </main>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

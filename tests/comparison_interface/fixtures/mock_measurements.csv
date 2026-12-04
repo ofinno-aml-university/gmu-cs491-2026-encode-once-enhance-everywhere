@@ -1,0 +1,6 @@
+clip,genre,anchor,rung_id,kbps,within_tolerance,psnr_y,vmaf,vmaf_neg
+sports_01,sports,direct,480p,395.2,True,37.1,80.5,79.2
+sports_01,sports,bicubic,480p,392.0,True,34.2,70.16,69.8
+sports_01,sports,neural,480p,392.0,True,34.9,73.2,71.4
+sports_01,sports,direct,720p,815.0,True,39.0,88.1,87.0
+other_clip,nature,bicubic,480p,400.0,True,33.0,,

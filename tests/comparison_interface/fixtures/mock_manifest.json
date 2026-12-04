@@ -1,0 +1,27 @@
+{
+  "version": "0.1",
+  "clip_id": "sports_01",
+  "genre": "sports",
+  "width": 1920,
+  "height": 1080,
+  "frame_rate": "30000/1001",
+  "total_frames": 120,
+  "encoder_settings": {
+    "encoder": "x265",
+    "preset": "medium",
+    "rate_control": "2-pass",
+    "gop_frames": 60
+  },
+  "base_rungs": [
+    { "rung_id": "480p", "width": 854, "height": 480, "bitrate_kbps": 392, "file": "rungs/480p.mp4" },
+    { "rung_id": "720p", "width": 1280, "height": 720, "bitrate_kbps": 813, "file": "rungs/720p.mp4" }
+  ],
+  "segments": [
+    { "segment_id": 0, "start_frame": 0, "end_frame": 59, "winner": "sr2x" },
+    { "segment_id": 1, "start_frame": 60, "end_frame": 119, "winner": "bicubic" }
+  ],
+  "chains": [
+    { "chain_id": "bicubic", "steps": ["bicubic"] },
+    { "chain_id": "sr2x", "steps": ["sr_x2.onnx"] }
+  ]
+}

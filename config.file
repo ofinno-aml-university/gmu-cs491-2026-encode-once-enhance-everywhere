@@ -31,3 +31,18 @@ target_bitrate_kbps = 600 #placeholder
 rung_id = "720p"
 height = 720
 target_bitrate_kbps = 1500 #placeholder
+
+[interface]
+# Comparison interface settings (src/comparison_interface).
+# 127.0.0.1 keeps the server on this computer only.
+host = "127.0.0.1"
+# Not 5000: macOS uses 5000 for AirPlay Receiver.
+port = 8050
+# H.264 viewing copies. CRF 18 looks the same as the source, so the copy does
+# not hide or add differences. Scores always come from the real x265 files.
+viewing_crf = 18
+viewing_preset = "fast"
+# A keyframe every second keeps seeking and frame stepping quick.
+keyframe_seconds = 1
+# Output height for make_demo_session.py. Same as the evaluation harness (720p).
+demo_output_height = 720
